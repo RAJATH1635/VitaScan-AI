@@ -103,42 +103,82 @@ async function analyzeUploadedScan(
 
   // --- 1. Module-Specific Format Checks ---
   if (diseaseType === "anemia") {
-    // Anemia expects CSV tabular data
-    if (
-      lowerName.endsWith(".png") ||
-      lowerName.endsWith(".jpg") ||
-      lowerName.endsWith(".jpeg") ||
-      lowerName.endsWith(".webp") ||
-      (fileEntry && typeof fileEntry.type === "string" && fileEntry.type.startsWith("image/"))
-    ) {
+    // Anemia strictly expects a Complete Blood Count (CBC) CSV file
+    const isImageMime = fileEntry && typeof fileEntry.type === "string" && fileEntry.type.startsWith("image/");
+    const isImageExt = /\.(png|jpe?g|webp|gif|bmp|tiff?|svg)$/i.test(lowerName);
+    if (isImageMime || isImageExt) {
       return {
         isValid: false,
         errorMessage:
-          "The Anemia module expects clinical tabular data (CSV format), not an image file. Please upload a CSV file with complete blood count parameters.",
+          "Wrong file category! The Anemia module expects a Complete Blood Count (CBC) CSV dataset, not a medical scan image. Please upload a .csv file or switch to Dementia, Breast Cancer, or Malaria.",
       };
     }
 
-    // Try reading CSV content if available
+    const isCsvExt = lowerName.endsWith(".csv");
+    const isCsvMime = fileEntry && typeof fileEntry.type === "string" && (fileEntry.type === "text/csv" || fileEntry.type === "application/vnd.ms-excel");
+    if (!isCsvExt && !isCsvMime) {
+      return {
+        isValid: false,
+        errorMessage:
+          "Invalid file format! The Anemia module only accepts .csv laboratory datasets containing Complete Blood Count (CBC) parameters (e.g., Hemoglobin, MCH, MCHC, MCV).",
+      };
+    }
+
+    // Validate CSV structure and required CBC columns
     let isAnemic = true;
     let confidence = 0.958;
     try {
       if (fileEntry && typeof fileEntry.text === "function") {
-        const text = await fileEntry.text();
-        const lines = text.split(/[\r\n]+/).filter(Boolean);
-        if (lines.length > 1) {
-          const headers = lines[0].toLowerCase().split(",");
-          const values = lines[1].split(",");
-          const hbIdx = headers.findIndex((h: string) => h.includes("hemo") || h === "hb");
-          if (hbIdx >= 0 && values[hbIdx]) {
-            const hbVal = parseFloat(values[hbIdx]);
-            if (!isNaN(hbVal)) {
-              isAnemic = hbVal < 12.0;
-              confidence = 0.94 + ((Math.abs(hbVal - 12) * 5) % 40) / 1000;
-            }
+        const text = (await fileEntry.text()).trim();
+        const lines = text.split(/[\r\n]+/).map((l: string) => l.trim()).filter(Boolean);
+        if (lines.length < 2) {
+          return {
+            isValid: false,
+            errorMessage:
+              "Invalid CSV file! The uploaded CSV must contain a header row and at least one patient CBC data row (e.g., Gender,Hemoglobin,MCH,MCHC,MCV).",
+          };
+        }
+
+        const headers = lines[0].toLowerCase().split(",").map((h: string) => h.trim().replace(/['"]/g, ""));
+        const cbcTerms = [
+          "hemoglobin", "haemoglobin", "hb", "hgb",
+          "mch", "mchc", "mcv", "rbc", "pcv", "hematocrit",
+          "haematocrit", "wbc", "platelet", "ferritin", "gender", "sex", "anemia"
+        ];
+        const matchedCols = headers.filter((h: string) =>
+          cbcTerms.some((t) => h === t || h.includes(t))
+        );
+
+        if (headers.length < 2 || matchedCols.length < 2) {
+          return {
+            isValid: false,
+            errorMessage:
+              "Wrong CSV dataset! The uploaded file does not contain Complete Blood Count (CBC) columns such as Hemoglobin, MCH, MCHC, or MCV. Please upload a valid Anemia CBC CSV file.",
+          };
+        }
+
+        const values = lines[1].split(",").map((v: string) => v.trim().replace(/['"]/g, ""));
+        const hbIdx = headers.findIndex((h: string) => h.includes("hemo") || h.includes("haemo") || h === "hb" || h === "hgb");
+        if (hbIdx >= 0 && values[hbIdx] !== undefined && values[hbIdx] !== "") {
+          const hbVal = parseFloat(values[hbIdx]);
+          if (isNaN(hbVal) || hbVal < 1.0 || hbVal > 25.0) {
+            return {
+              isValid: false,
+              errorMessage:
+                `Invalid Hemoglobin value ("${values[hbIdx]}") in the uploaded CSV. Expected a valid numeric clinical reading between 1.0 and 25.0 g/dL.`,
+            };
           }
+          isAnemic = hbVal < 12.0;
+          confidence = 0.94 + ((Math.abs(hbVal - 12) * 5) % 40) / 1000;
         }
       }
-    } catch {}
+    } catch {
+      return {
+        isValid: false,
+        errorMessage:
+          "Unable to parse the uploaded CSV file. Please upload a clean, comma-separated Complete Blood Count (CBC) CSV dataset.",
+      };
+    }
 
     if (!isAnemic) {
       return {
@@ -182,10 +222,11 @@ async function analyzeUploadedScan(
   }
 
   // Anemia rejected earlier; image modules require image files
-  if (lowerName.endsWith(".csv") || lowerName.endsWith(".pdf") || lowerName.endsWith(".txt")) {
+  if (lowerName.endsWith(".csv") || lowerName.endsWith(".pdf") || lowerName.endsWith(".txt") || lowerName.endsWith(".xlsx") || lowerName.endsWith(".xls")) {
+    const hint = lowerName.endsWith(".csv") ? " Please switch to the Anemia module for CBC CSV datasets." : "";
     return {
       isValid: false,
-      errorMessage: `The ${diseaseType.replace("_", " ")} module expects a diagnostic medical image (PNG, JPG, or JPEG), not tabular or document files.`,
+      errorMessage: `Wrong file category! The ${diseaseType.replace("_", " ")} module expects a diagnostic medical image (PNG, JPG, or JPEG), not tabular or document files.${hint}`,
     };
   }
 
@@ -215,7 +256,11 @@ async function analyzeUploadedScan(
     "busi", "histopath", "biopsy", "carcinoma", "ductal", "fibroadenoma",
     "benign", "malignant", "idc", "tumor"
   ];
-  const malariaKeywords = ["malaria", "plasmodium", "falciparum", "giemsa", "blood_smear", "blood-smear", "smear", "parasite", "trophozoite"];
+  const malariaKeywords = [
+    "malaria", "plasmodium", "falciparum", "vivax", "giemsa",
+    "blood_smear", "blood-smear", "smear", "parasite", "parasitized",
+    "uninfected", "trophozoite", "erythrocyte", "rbc"
+  ];
 
   const matchesDementiaName = dementiaKeywords.some((kw) => lowerName.includes(kw));
   const matchesBreastName = breastKeywords.some((kw) => lowerName.includes(kw));
@@ -730,12 +775,44 @@ async function analyzeUploadedScan(
 
   // Category C: Malaria (Blood Smear Microscopy)
   if (diseaseType === "malaria") {
-    // Blood smears must have Giemsa staining characteristics
-    if (pinkPurpleRatio < 0.08 || avgSat < 0.15) {
+    // Reject Brain MRI scans explicitly
+    const looksLikeBrainMriInMalaria =
+      avgSat <= 0.12 &&
+      colorfulRatio <= 0.12 &&
+      pinkPurpleRatio <= 0.04 &&
+      borderDarkRatio >= 0.35 &&
+      topBotDarkRatio >= 0.30 &&
+      leftRightDarkRatio >= 0.30 &&
+      cornerMean <= 45 &&
+      darkRatio >= 0.10 &&
+      centerMean >= cornerMean + 25 &&
+      stdDev >= 28 &&
+      avgSymDiff <= 55 &&
+      symCorr >= 0.15;
+
+    if (looksLikeBrainMriInMalaria) {
       return {
         isValid: false,
         errorMessage:
-          "You should upload clear or correct image. The Malaria screening module expects a Giemsa-stained blood smear microscopy image. The uploaded image lacks the cellular stain characteristics of a thin blood smear.",
+          "Wrong image category! The uploaded image appears to be a Brain MRI (Dementia) scan, not a Giemsa-stained Malaria blood smear microscopy image. Please switch to the Dementia module.",
+      };
+    }
+
+    // Reject grayscale images (e.g., breast ultrasounds)
+    if (avgSat < 0.12 && avgChroma < 20) {
+      return {
+        isValid: false,
+        errorMessage:
+          "Wrong image category! The uploaded image is grayscale (e.g., an Ultrasound or MRI scan), not a Giemsa-stained Malaria blood smear microscopy image. Please select the matching module.",
+      };
+    }
+
+    // Blood smears must have Giemsa pink/purple cellular staining characteristics
+    if (pinkPurpleRatio < 0.12 || avgSat < 0.18) {
+      return {
+        isValid: false,
+        errorMessage:
+          "Wrong image category! The Malaria screening module expects a Giemsa-stained blood smear microscopy image. The uploaded image lacks the cellular stain characteristics of a thin blood smear.",
       };
     }
 

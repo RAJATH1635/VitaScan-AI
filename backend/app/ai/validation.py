@@ -101,14 +101,51 @@ def validate_image_structure(file_path: str, disease_type: str) -> dict:
     if not config:
         raise ImageValidationError(f"Unknown diagnostic category: {disease_type}")
 
-    # Anemia module expects CSV, not images
+    # Anemia module strictly expects a valid Complete Blood Count (CBC) CSV file
     if "image" not in config.get("file_types", []):
         ext = os.path.splitext(file_path)[1].lower()
-        if ext in [".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tiff"]:
+        if ext in [".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tiff", ".webp", ".svg"]:
             raise DomainValidationError(
-                f"The {disease_type.replace('_', ' ').title()} module expects clinical tabular data (CSV format), "
-                f"not an image file. Please upload a CSV file with the required blood test parameters."
+                "Wrong file category! The Anemia module expects a Complete Blood Count (CBC) CSV dataset, "
+                "not a medical scan image. Please upload a .csv file or switch to Dementia, Breast Cancer, or Malaria."
             )
+        if ext != ".csv":
+            raise DomainValidationError(
+                "Invalid file format! The Anemia module only accepts .csv laboratory datasets containing "
+                "Complete Blood Count (CBC) parameters (e.g., Hemoglobin, MCH, MCHC, MCV)."
+            )
+        try:
+            with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+                lines = [ln.strip() for ln in f.read().splitlines() if ln.strip()]
+            if len(lines) < 2:
+                raise DomainValidationError(
+                    "Invalid CSV file! The uploaded CSV must contain a header row and at least one patient CBC data row."
+                )
+            headers = [h.strip().lower().strip("'\"") for h in lines[0].split(",")]
+            cbc_terms = [
+                "hemoglobin", "haemoglobin", "hb", "hgb",
+                "mch", "mchc", "mcv", "rbc", "pcv", "hematocrit",
+                "haematocrit", "wbc", "platelet", "ferritin", "gender", "sex", "anemia"
+            ]
+            matched = [h for h in headers if any(t == h or t in h for t in cbc_terms)]
+            if len(headers) < 2 or len(matched) < 2:
+                raise DomainValidationError(
+                    "Wrong CSV dataset! The uploaded file does not contain Complete Blood Count (CBC) columns "
+                    "such as Hemoglobin, MCH, MCHC, or MCV."
+                )
+            hb_idx = next((i for i, h in enumerate(headers) if "hemo" in h or "haemo" in h or h in ("hb", "hgb")), -1)
+            if hb_idx >= 0:
+                vals = [v.strip().strip("'\"") for v in lines[1].split(",")]
+                if hb_idx < len(vals) and vals[hb_idx] != "":
+                    hb_val = float(vals[hb_idx])
+                    if hb_val < 1.0 or hb_val > 25.0:
+                        raise DomainValidationError(
+                            f"Invalid Hemoglobin value ({vals[hb_idx]}). Expected between 1.0 and 25.0 g/dL."
+                        )
+        except DomainValidationError:
+            raise
+        except Exception as e:
+            raise DomainValidationError(f"Unable to parse the uploaded CBC CSV dataset: {e}")
         return {"validation": "tabular", "status": "passed"}
 
     # For image-based modules
@@ -356,11 +393,38 @@ def validate_domain_heuristics(file_path: str, disease_type: str) -> dict:
                         "breast ultrasound sonogram or stained histopathology scan. The uploaded image appears to be a presentation slide, digital graphic, or non-medical photo."
                     )
                     
-            # For Malaria (Blood Smear) - must have Giemsa cellular staining (pink/purple erythrocytes/parasite)
+            # For Malaria (Blood Smear) - reject Brain MRI / grayscale ultrasound and require Giemsa staining
             elif disease_type.lower() == "malaria":
+                m_corners = [np.mean(gray[:16, :16]), np.mean(gray[:16, -16:]), np.mean(gray[-16:, :16]), np.mean(gray[-16:, -16:])]
+                m_border_dark = float(np.mean(np.concatenate([gray[:8, :].flatten(), gray[-8:, :].flatten(), gray[:, :8].flatten(), gray[:, -8:].flatten()]) < 35))
+                m_tb_dark = float(np.mean(np.concatenate([gray[:8, :].flatten(), gray[-8:, :].flatten()]) < 35))
+                m_lr_dark = float(np.mean(np.concatenate([gray[:, :8].flatten(), gray[:, -8:].flatten()]) < 35))
+                m_center = float(np.mean(gray[32:96, 32:96]))
+                m_dark = float(np.mean(gray < 35))
+                lh_m, rh_m = gray[:, :64], np.fliplr(gray[:, 64:])
+                m_corr = float(np.corrcoef(lh_m.flatten(), rh_m.flatten())[0, 1]) if (np.std(lh_m) > 0 and np.std(rh_m) > 0) else 0.0
+                if (
+                    avg_saturation <= 0.12
+                    and pink_purple_ratio <= 0.04
+                    and m_border_dark >= 0.35
+                    and m_tb_dark >= 0.30
+                    and m_lr_dark >= 0.30
+                    and float(np.mean(m_corners)) <= 45.0
+                    and m_dark >= 0.10
+                    and m_center >= float(np.mean(m_corners)) + 25.0
+                    and std_dev >= 28.0
+                    and m_corr >= 0.15
+                ):
+                    raise DomainValidationError(
+                        "Wrong image category! The uploaded image appears to be a Brain MRI (Dementia) scan rather than a Giemsa-stained Malaria blood smear microscopy image."
+                    )
+                if avg_saturation < 0.12 and color_diff < 25.0:
+                    raise DomainValidationError(
+                        "Wrong image category! The uploaded image is grayscale (e.g., an Ultrasound or MRI scan) rather than a Giemsa-stained Malaria blood smear microscopy image."
+                    )
                 if pink_purple_ratio < 0.12 or avg_saturation < 0.18:
                     raise DomainValidationError(
-                        "You should upload clear or correct image. The Malaria screening module expects a Giemsa-stained "
+                        "Wrong image category! The Malaria screening module expects a Giemsa-stained "
                         "blood-smear microscopy image. The uploaded image lacks the cellular stain characteristics of a thin blood smear."
                     )
 
