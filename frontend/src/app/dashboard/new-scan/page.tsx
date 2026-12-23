@@ -243,10 +243,10 @@ export default function NewScan() {
       </div>
 
       {/* Main Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
         
         {/* Left Column - Workflow Steps */}
-        <div className="lg:col-span-4 bg-white rounded-3xl shadow-sm border border-gray-100 p-8 sticky top-24">
+        <div className="xl:col-span-4 bg-white rounded-3xl shadow-sm border border-gray-100 p-8 xl:sticky xl:top-6 min-w-0">
           <h2 className="text-xl font-extrabold text-gray-900 mb-8 border-b border-gray-100 pb-4">Start a New AI Screening</h2>
           
           <div className="space-y-8 relative before:absolute before:inset-0 before:ml-[15px] before:-translate-x-px md:before:mx-0 md:before:translate-x-0 before:h-full before:w-0.5 before:bg-gradient-to-b before:from-blue-100 before:via-gray-100 before:to-transparent">
@@ -294,7 +294,7 @@ export default function NewScan() {
         </div>
 
         {/* Right Column - Interactive UI */}
-        <div className="lg:col-span-8">
+        <div className="xl:col-span-8 min-w-0 relative z-10">
           
           {error && (
             <div className="mb-6 p-6 bg-amber-50/95 border-2 border-amber-300 text-amber-950 rounded-3xl flex items-start gap-4 shadow-md animate-in fade-in">

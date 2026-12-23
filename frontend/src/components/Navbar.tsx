@@ -225,7 +225,10 @@ export default function Navbar() {
     if (pathname.includes("/new-scan")) return { title: "New Diagnostic Scan", sub: "Upload medical data for AI analysis" };
     if (pathname.includes("/reports")) return { title: "Medical Reports", sub: "Review patient scan results" };
     if (pathname.includes("/appointments")) return { title: "Appointments", sub: "Manage patient visits" };
-    if (pathname.includes("/profile")) return { title: "Provider Profile", sub: "Manage your credentials and settings" };
+    if (pathname.includes("/profile"))
+      return userRole === "DOCTOR"
+        ? { title: "Provider Profile", sub: "Manage your credentials and settings" }
+        : { title: "My Profile", sub: "View your account details and screening summary" };
     return { title: "Portal", sub: "VitaScan AI Workspace" };
   };
 
@@ -636,12 +639,16 @@ export default function Navbar() {
           <div className="w-px h-8 bg-gray-200 mx-1 hidden md:block"></div>
 
           {isAuthenticated ? (
-            <div className="flex items-center gap-4">
-              <div className="flex items-center gap-3 cursor-pointer group">
+            <div className="flex items-center gap-3">
+              <Link
+                href={userRole === "DOCTOR" ? "/doctor/profile" : "/dashboard/profile"}
+                className="flex items-center gap-3 cursor-pointer group"
+                title="View Profile"
+              >
                 <div className="w-10 h-10 rounded-full bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 font-bold shadow-sm group-hover:bg-blue-600 group-hover:text-white transition-all ring-4 ring-white">
                   <UserIcon size={18} />
                 </div>
-                <div className="hidden md:block">
+                <div className="hidden lg:block">
                   <p className="font-semibold text-gray-800 text-sm leading-tight">
                     {userName}
                   </p>
@@ -649,12 +656,12 @@ export default function Navbar() {
                     {userRole ? userRole.toLowerCase() : "Active Session"}
                   </p>
                 </div>
-                <ChevronDown size={16} className="text-gray-400 hidden md:block" />
-              </div>
+              </Link>
               <button
                 onClick={handleLogout}
-                className="hidden md:flex items-center justify-center w-10 h-10 rounded-full bg-gray-50 text-gray-400 hover:bg-red-50 hover:text-red-600 transition-colors tooltip"
+                className="flex items-center justify-center w-10 h-10 rounded-full bg-gray-50 text-gray-500 hover:bg-red-50 hover:text-red-600 transition-colors"
                 title="Log Out"
+                aria-label="Log Out"
               >
                 <LogOut size={18} />
               </button>

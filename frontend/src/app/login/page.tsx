@@ -399,7 +399,7 @@ function LoginFormContent() {
                       className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold text-[11px] border border-blue-200 transition-all"
                     >
                       <Zap size={12} className="text-blue-600 fill-blue-600" />
-                      <span>⚡ 1-Click Demo (Dr. Ramesh)</span>
+                      <span>1-Click Demo (Dr. Ramesh)</span>
                     </button>
                   </div>
                 </div>
@@ -449,7 +449,7 @@ function LoginFormContent() {
                       className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-cyan-50 hover:bg-cyan-100 text-cyan-700 font-semibold text-[11px] border border-cyan-200 transition-all"
                     >
                       <Zap size={12} className="text-cyan-600 fill-cyan-600" />
-                      <span>⚡ 1-Click Demo (RAJATH B G)</span>
+                      <span>1-Click Demo (RAJATH B G)</span>
                     </button>
                   </div>
                 </div>
