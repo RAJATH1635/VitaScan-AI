@@ -204,6 +204,54 @@ async function analyzeUploadedScan(
     };
   }
 
+  // --- 2b. Cross-Disease Filename Mismatch Check ---
+  const dementiaKeywords = ["dementia", "alzheimer", "brain_mri", "brain-mri", "brainmri", "hippocamp"];
+  const breastKeywords = [
+    "breast", "cancer", "ultrasound", "sonogram", "mammogram", "mammo",
+    "busi", "histopath", "biopsy", "carcinoma", "ductal", "fibroadenoma",
+    "benign", "malignant", "idc", "tumor"
+  ];
+  const malariaKeywords = ["malaria", "plasmodium", "falciparum", "giemsa", "blood_smear", "blood-smear", "smear", "parasite", "trophozoite"];
+
+  const matchesDementiaName = dementiaKeywords.some((kw) => lowerName.includes(kw));
+  const matchesBreastName = breastKeywords.some((kw) => lowerName.includes(kw));
+  const matchesMalariaName = malariaKeywords.some((kw) => lowerName.includes(kw));
+
+  if (diseaseType === "dementia" && matchesBreastName && !matchesDementiaName) {
+    return {
+      isValid: false,
+      errorMessage:
+        "Wrong image category! The uploaded file appears to be a Breast Cancer (Ultrasound / Histopathology) image, not a Brain MRI scan. Please switch to the Breast Cancer module or upload a valid Brain MRI.",
+    };
+  }
+  if (diseaseType === "dementia" && matchesMalariaName && !matchesDementiaName) {
+    return {
+      isValid: false,
+      errorMessage:
+        "Wrong image category! The uploaded file appears to be a Malaria blood smear image, not a Brain MRI scan. Please switch to the Malaria module or upload a valid Brain MRI.",
+    };
+  }
+  if (diseaseType === "breast_cancer" && matchesDementiaName && !matchesBreastName) {
+    return {
+      isValid: false,
+      errorMessage:
+        "Wrong image category! The uploaded file appears to be a Brain MRI (Dementia) scan, not a Breast Ultrasound or Histopathology image. Please switch to the Dementia module.",
+    };
+  }
+  if (diseaseType === "breast_cancer" && matchesMalariaName && !matchesBreastName) {
+    return {
+      isValid: false,
+      errorMessage:
+        "Wrong image category! The uploaded file appears to be a Malaria blood smear image, not a Breast Cancer scan. Please switch to the Malaria module.",
+    };
+  }
+  if (diseaseType === "malaria" && (matchesDementiaName || matchesBreastName) && !matchesMalariaName) {
+    return {
+      isValid: false,
+      errorMessage: `Wrong image category! The uploaded file appears to be a ${matchesDementiaName ? "Brain MRI (Dementia)" : "Breast Cancer"} image, not a Malaria blood smear microscopy scan. Please select the matching module.`,
+    };
+  }
+
   // --- 3. Pixel-Level Heuristics via HTML5 Canvas ---
   if (typeof window === "undefined" || !fileEntry || !(fileEntry instanceof Blob)) {
     // If not a Blob in browser, accept with default fallback
@@ -349,16 +397,57 @@ async function analyzeUploadedScan(
   }
   const cornerMean = cornerSum / cornerCount;
 
-  // Bilateral symmetry check (left hemisphere vs flipped right hemisphere)
+  // Outer border darkness (8px ring around the image — Brain MRIs have black background surrounding the skull)
+  let borderDarkCount = 0;
+  let borderTotal = 0;
+  let centerSum = 0;
+  let centerTotal = 0;
+  for (let y = 0; y < 128; y++) {
+    for (let x = 0; x < 128; x++) {
+      const gVal = grays[y * 128 + x];
+      if (x < 8 || x >= 120 || y < 8 || y >= 120) {
+        borderTotal++;
+        if (gVal < 35) borderDarkCount++;
+      }
+      if (x >= 32 && x < 96 && y >= 32 && y < 96) {
+        centerSum += gVal;
+        centerTotal++;
+      }
+    }
+  }
+  const borderDarkRatio = borderDarkCount / Math.max(borderTotal, 1);
+  const centerMean = centerSum / Math.max(centerTotal, 1);
+
+  // Bilateral symmetry check (mean absolute difference + Pearson correlation between left and flipped right halves)
   let symDiffSum = 0;
+  let sumL = 0;
+  let sumR = 0;
+  const halfPixels = 128 * 64;
   for (let y = 0; y < 128; y++) {
     for (let x = 0; x < 64; x++) {
       const left = grays[y * 128 + x];
       const right = grays[y * 128 + (127 - x)];
       symDiffSum += Math.abs(left - right);
+      sumL += left;
+      sumR += right;
     }
   }
-  const avgSymDiff = symDiffSum / (128 * 64);
+  const avgSymDiff = symDiffSum / halfPixels;
+  const meanL = sumL / halfPixels;
+  const meanR = sumR / halfPixels;
+  let covLR = 0;
+  let varL = 0;
+  let varR = 0;
+  for (let y = 0; y < 128; y++) {
+    for (let x = 0; x < 64; x++) {
+      const dl = grays[y * 128 + x] - meanL;
+      const dr = grays[y * 128 + (127 - x)] - meanR;
+      covLR += dl * dr;
+      varL += dl * dl;
+      varR += dr * dr;
+    }
+  }
+  const symCorr = varL > 0 && varR > 0 ? covLR / Math.sqrt(varL * varR) : 0;
 
   // Deterministic seed for slight realistic confidence variation per scan
   const seed =
@@ -368,21 +457,37 @@ async function analyzeUploadedScan(
 
   // Category A: Dementia (Brain MRI Scan)
   if (diseaseType === "dementia") {
-    // Brain MRIs are predominantly grayscale
-    if (avgSat > 0.16 || colorfulRatio > 0.20) {
+    // Reject stained/colored images (e.g., H&E breast histopathology, Giemsa malaria blood smears, natural photos)
+    if (pinkPurpleRatio > 0.04) {
       return {
         isValid: false,
         errorMessage:
-          "You should upload clear or correct image. The uploaded image does not appear to be a grayscale brain MRI scan. Please upload a genuine diagnostic MRI scan.",
+          "Wrong image category! The uploaded image contains pink/purple tissue staining typical of a Breast Cancer histopathology or Malaria blood smear scan — not a grayscale Brain MRI.",
       };
     }
 
-    // Brain MRIs have dark outer background surrounding the skull and bilateral symmetry
-    if ((cornerMean > 75 && darkRatio < 0.08) || avgSymDiff > 52) {
+    if (avgSat > 0.12 || colorfulRatio > 0.12) {
       return {
         isValid: false,
         errorMessage:
-          "You should upload clear or correct image. The uploaded file lacks the anatomical cross-section and dark background characteristic of a brain MRI.",
+          "You should upload clear or correct image. The uploaded image is not a grayscale Brain MRI scan. Please upload a genuine T1/T2-weighted Brain MRI image.",
+      };
+    }
+
+    // Strict Brain MRI anatomical validation:
+    // Reject grayscale Breast Ultrasounds, X-rays, and non-MRI textures:
+    // Authentic brain MRIs have black outer borders around the skull, dark corners, bright central head tissue,
+    // high global contrast (stdDev >= 28), and bilateral structural symmetry.
+    const lacksDarkMriBorder = borderDarkRatio < 0.35 || cornerMean > 45 || darkRatio < 0.10;
+    const lacksCenteredHead = centerMean < cornerMean + 25;
+    const lacksMriContrast = stdDev < 28;
+    const lacksSymmetry = avgSymDiff > 55 || symCorr < 0.15;
+
+    if (lacksDarkMriBorder || lacksCenteredHead || lacksMriContrast || lacksSymmetry) {
+      return {
+        isValid: false,
+        errorMessage:
+          "Wrong image category! The uploaded image does not match a Brain MRI scan (e.g., it may be a Breast Ultrasound/Histopathology scan or another non-MRI image). Please upload a valid Brain MRI scan for Dementia screening.",
       };
     }
 
@@ -466,6 +571,25 @@ async function analyzeUploadedScan(
 
   // Category B: Breast Cancer (Ultrasound Sonogram OR Stained Histopathology)
   if (diseaseType === "breast_cancer") {
+    // Reject unmistakable Brain MRI scans placed in the Breast Cancer module
+    const looksLikeBrainMri =
+      avgSat < 0.05 &&
+      pinkPurpleRatio < 0.02 &&
+      borderDarkRatio > 0.55 &&
+      cornerMean < 25 &&
+      darkRatio > 0.20 &&
+      centerMean > cornerMean + 50 &&
+      symCorr > 0.40 &&
+      stdDev > 45;
+
+    if (looksLikeBrainMri) {
+      return {
+        isValid: false,
+        errorMessage:
+          "Wrong image category! The uploaded image appears to be a Brain MRI (Dementia) scan, not a Breast Ultrasound or Histopathology image. Please switch to the Dementia module.",
+      };
+    }
+
     const isUltrasound = avgSat < 0.22 && avgChroma < 28;
     const isHistopathology = pinkPurpleRatio > 0.12 && avgSat > 0.18;
 

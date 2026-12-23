@@ -275,9 +275,28 @@ def validate_domain_heuristics(file_path: str, disease_type: str) -> dict:
                 except Exception:
                     corr = 0.0
 
-                # Check 4: Detect breast ultrasound or non-MRI structures
-                # (ultrasounds have bright corners/tissue throughout and lack brain symmetry)
-                if (corners_mean > 50.0 and dark_ratio < 0.15) or (dark_ratio < 0.08) or (corr < 0.35 and corners_mean > 35.0):
+                # Check 3b: Outer border darkness & centered head anatomy
+                border_pixels = np.concatenate([
+                    gray[:8, :].flatten(), gray[-8:, :].flatten(),
+                    gray[:, :8].flatten(), gray[:, -8:].flatten()
+                ])
+                border_dark_ratio = float(np.mean(border_pixels < 35))
+                center_mean = float(np.mean(gray[32:96, 32:96]))
+
+                # Check 4: Reject stained tissue, breast ultrasounds, and non-MRI images
+                if pink_purple_ratio > 0.04:
+                    raise DomainValidationError(
+                        "Wrong image category! The uploaded image contains pink/purple tissue staining typical of a breast cancer histopathology or malaria blood smear scan rather than a brain MRI."
+                    )
+
+                if (
+                    border_dark_ratio < 0.35
+                    or corners_mean > 45.0
+                    or dark_ratio < 0.10
+                    or center_mean < corners_mean + 25.0
+                    or std_dev < 28.0
+                    or corr < 0.15
+                ):
                     is_breast_cancer = False
                     try:
                         from app.ai.breast_cancer.predictor import predict_breast_cancer
@@ -298,6 +317,27 @@ def validate_domain_heuristics(file_path: str, disease_type: str) -> dict:
 
             # For Breast Cancer (Ultrasound or Histopathology)
             elif disease_type.lower() == "breast_cancer":
+                bc_corners = [np.mean(gray[:16, :16]), np.mean(gray[:16, -16:]), np.mean(gray[-16:, :16]), np.mean(gray[-16:, -16:])]
+                bc_border = np.concatenate([gray[:8, :].flatten(), gray[-8:, :].flatten(), gray[:, :8].flatten(), gray[:, -8:].flatten()])
+                bc_border_dark = float(np.mean(bc_border < 35))
+                bc_center = float(np.mean(gray[32:96, 32:96]))
+                bc_dark = float(np.mean(gray < 35))
+                lh_b, rh_b = gray[:, :64], np.fliplr(gray[:, 64:])
+                bc_corr = float(np.corrcoef(lh_b.flatten(), rh_b.flatten())[0, 1]) if (np.std(lh_b) > 0 and np.std(rh_b) > 0) else 0.0
+                if (
+                    avg_saturation < 0.05
+                    and pink_purple_ratio < 0.02
+                    and bc_border_dark > 0.55
+                    and float(np.mean(bc_corners)) < 25.0
+                    and bc_dark > 0.20
+                    and bc_center > float(np.mean(bc_corners)) + 50.0
+                    and bc_corr > 0.40
+                    and std_dev > 45.0
+                ):
+                    raise DomainValidationError(
+                        "Wrong image category! The uploaded image appears to be a brain MRI (Dementia) scan rather than a breast ultrasound or histopathology image."
+                    )
+
                 # Ultrasound: B-mode acoustic sonogram (grayscale, color_diff < 30)
                 # Histopathology: H&E stained micrograph (pink/purple tissue, pink_purple_ratio > 0.12, avg_sat > 0.20)
                 is_ultrasound = (color_diff < 30.0 and avg_saturation < 0.20)
