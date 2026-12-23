@@ -748,6 +748,204 @@ function getStoredAppointments(): any[] {
   }
 }
 
+
+// Helper: compress an uploaded image Blob to a compact JPEG data URL for persistent preview & PDF export
+async function createCompactImageDataUrl(fileEntry: any): Promise<string> {
+  if (typeof window === "undefined" || !fileEntry || !(fileEntry instanceof Blob)) return "";
+  if (typeof fileEntry.type === "string" && !fileEntry.type.startsWith("image/")) return "";
+  let objectUrl = "";
+  try {
+    objectUrl = URL.createObjectURL(fileEntry);
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error("Image load failed"));
+      img.src = objectUrl;
+    });
+    const maxDim = 480;
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || img.width || 1, img.naturalHeight || img.height || 1));
+    const w = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
+    const h = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return "";
+    ctx.drawImage(img, 0, 0, w, h);
+    return canvas.toDataURL("image/jpeg", 0.78);
+  } catch {
+    return "";
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
+
+// Helper: fallback sample path mapping for known demo filenames
+function resolveSampleImagePath(fileName: string, diseaseType: string): string {
+  const n = (fileName || "").toLowerCase();
+  if (n.includes("dementia_sample") || n.includes("brain_mri_axial_t1")) return "/samples/dementia_sample.jpeg";
+  if (n.includes("breast_cancer_sample") || n.includes("breast_ultrasound_sonogram")) return "/samples/breast_cancer_sample.png";
+  if (n.includes("malaria_sample") || n.includes("malaria_blood_smear_giemsa")) return "/samples/malaria_sample.png";
+  if (diseaseType === "dementia" && n.includes("mri")) return "/samples/dementia_sample.jpeg";
+  return "";
+}
+
+// Helper: Doctor patient directory (shared by /doctor/patients, /doctor/dashboard, /doctor/notes, /doctor/prescriptions)
+function getMockDoctorPatients(): any[] {
+  const appts = getStoredAppointments();
+  const registeredUsers = getMockUsers().filter((u: any) => u.role === "PATIENT");
+  const patientMap = new Map<string, any>();
+
+  const basePatients = [
+    {
+      patient_id: "pat-1",
+      full_name: "RAJATH B G",
+      email: "rajathbg123@gmail.com",
+      gender: "Male",
+      blood_group: "O+",
+      last_appointment: null as string | null,
+      medical_history: "Clinical screening profile.",
+    },
+    {
+      patient_id: "pat-2",
+      full_name: "Anita Sharma",
+      email: "anita.sharma@example.com",
+      gender: "Female",
+      blood_group: "B+",
+      last_appointment: null as string | null,
+      medical_history: "Routine preventive screening.",
+    },
+    {
+      patient_id: "pat-3",
+      full_name: "Karthik Verma",
+      email: "karthik.v@example.com",
+      gender: "Male",
+      blood_group: "A+",
+      last_appointment: null as string | null,
+      medical_history: "General screening profile.",
+    },
+  ];
+
+  basePatients.forEach((p) => patientMap.set(p.email.toLowerCase(), p));
+
+  registeredUsers.forEach((u: any, idx: number) => {
+    const email = (u.email || "").toLowerCase();
+    if (!email) return;
+    if (!patientMap.has(email)) {
+      patientMap.set(email, {
+        patient_id: u.id || `pat-reg-${idx + 1}`,
+        full_name: u.full_name || "Registered Patient",
+        email: u.email,
+        gender: "Not Specified",
+        blood_group: "O+",
+        last_appointment: null,
+        medical_history: "Registered patient awaiting initial clinical screening.",
+      });
+    }
+  });
+
+  appts.forEach((a: any, idx: number) => {
+    const email = (a.patient_email || "").toLowerCase();
+    if (!email) return;
+    if (patientMap.has(email)) {
+      const existing = patientMap.get(email);
+      if (!existing.last_appointment && a.appointment_date) {
+        existing.last_appointment = a.appointment_date;
+      }
+    } else {
+      patientMap.set(email, {
+        patient_id: `pat-appt-${idx + 1}`,
+        full_name: a.patient_name || "Patient",
+        email: a.patient_email,
+        gender: "Not Specified",
+        blood_group: "O+",
+        last_appointment: a.appointment_date || null,
+        medical_history: `Appointment scheduled for ${a.disease || "Consultation"}.`,
+      });
+    }
+  });
+
+  return Array.from(patientMap.values());
+}
+
+function getStoredDoctorNotes(): any[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem("vitascan_doctor_notes");
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function getStoredPrescriptions(): any[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem("vitascan_prescriptions");
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function getStoredDoctorProfile(): any {
+  const email = (typeof window !== "undefined" ? localStorage.getItem("user_email") : null) || "ramesh123@gmail.com";
+  const users = getMockUsers();
+  const matched = users.find((u: any) => (u.email || "").toLowerCase() === email.toLowerCase());
+  const storageKey = `vitascan_doctor_profile_${email.toLowerCase()}`;
+  try {
+    const raw = typeof window !== "undefined" ? localStorage.getItem(storageKey) : null;
+    if (raw) {
+      return JSON.parse(raw);
+    }
+  } catch {}
+  return {
+    id: matched?.id || "doc-profile-1",
+    user_id: matched?.id || "doc-user-1",
+    full_name: matched?.full_name || (typeof window !== "undefined" ? localStorage.getItem("user_name") : null) || "Dr. Ramesh Iyer",
+    email,
+    specialization: matched?.specialization || "Neurology & Cognitive Disorders",
+    license_number: matched?.license_number || "KMC-BLR-48291",
+    experience_years: Number(matched?.experience_years) || 18,
+    bio: matched?.bio || "Senior specialist experienced in AI-assisted diagnostic review, neuroimaging, and clinical care.",
+    created_at: matched?.created_at || new Date(Date.now() - 86400000 * 180).toISOString(),
+  };
+}
+
+function formatReportForDoctor(r: any) {
+  const conf = Number(r.confidence ?? r.confidence_score ?? 0.95);
+  return {
+    id: r.id,
+    result_class: r.result_class || r.prediction || "Analysis Completed",
+    prediction: r.prediction || r.result_class || "Analysis Completed",
+    confidence_score: conf,
+    confidence: conf,
+    disease: r.disease || "Unknown",
+    image_path: r.image_path || "",
+    image_data: r.image_data || "",
+    created_at: r.created_at || new Date().toISOString(),
+    clinical_notes: r.clinical_notes || "",
+    approved: Boolean(r.approved),
+  };
+}
+
+function parseJsonBody(data: any): any {
+  if (!data) return {};
+  if (typeof data === "string") {
+    try {
+      return JSON.parse(data);
+    } catch {
+      return {};
+    }
+  }
+  return data;
+}
+
 export async function handleMockRequest(config: any): Promise<MockResponse | null> {
   if (typeof window === "undefined") return null;
 
@@ -868,6 +1066,7 @@ export async function handleMockRequest(config: any): Promise<MockResponse | nul
         role,
         is_active: true,
         is_verified: true,
+        created_at: foundUser?.created_at || new Date().toISOString(),
       },
     };
   }
@@ -908,6 +1107,7 @@ export async function handleMockRequest(config: any): Promise<MockResponse | nul
       role,
       specialization: body.specialization || "General Medicine",
       license_number: body.license_number || "",
+      experience_years: Number(body.experience_years) || 0,
       is_active: true,
       is_verified: true,
       created_at: new Date().toISOString(),
@@ -1025,9 +1225,10 @@ export async function handleMockRequest(config: any): Promise<MockResponse | nul
         prediction: found.prediction,
         confidence: found.confidence,
         image_path: found.image_path || "diagnostic_scan_reference.png",
+        image_data: found.image_data || resolveSampleImagePath(found.image_path || "", found.disease || ""),
         created_at: found.created_at,
         clinical_notes: found.clinical_notes || "Deep learning neural network analysis completed.",
-        approved: found.approved ?? true,
+        approved: Boolean(found.approved),
       },
     };
   }
@@ -1082,35 +1283,59 @@ export async function handleMockRequest(config: any): Promise<MockResponse | nul
 
     const newScanId = `scan-${Date.now()}`;
     const cleanImagePath = fileName || `${diseaseType}_diagnostic_scan.png`;
+    const sampleFallback = resolveSampleImagePath(cleanImagePath, diseaseType);
+    const imageDataUrl =
+      diseaseType === "anemia"
+        ? ""
+        : (await createCompactImageDataUrl(fileEntry)) || sampleFallback;
 
-    // Persist this newly created report into localStorage so it immediately appears in reports & recent scans!
+    // Persist this newly created report into localStorage so it immediately appears in reports & doctor review!
     const newReport = {
       id: newScanId,
       disease: diseaseType,
       prediction: resultClass,
+      result_class: resultClass,
       confidence: confidenceScore,
+      confidence_score: confidenceScore,
       image_path: cleanImagePath,
+      image_data: imageDataUrl,
       created_at: new Date().toISOString(),
       clinical_notes: clinicalNotes,
-      approved: true,
+      approved: false,
     };
     saveReport(newReport);
 
-    // Also push a live notification into mock notifications
+    // Push live notifications into BOTH patient and doctor notification feeds
     try {
       if (typeof window !== "undefined") {
-        const notifKey = "vitascan_notifications_mock";
-        const currentNotifs = JSON.parse(localStorage.getItem(notifKey) || "[]");
-        const newNotif = {
-          id: `notif-${Date.now()}`,
-          title: "New AI Diagnostic Scan Completed",
-          message: `Your ${diseaseType.replace("_", " ")} scan was successfully analyzed: ${resultClass}.`,
-          type: "success",
-          read: false,
+        const patNotifKey = "vitascan_notifications_patient";
+        const patNotifs = JSON.parse(localStorage.getItem(patNotifKey) || "[]");
+        const patNewNotif = {
+          id: `notif-pat-${Date.now()}`,
+          type: "scan",
+          title: "AI Screening Analysis Ready",
+          message: `Your ${diseaseType.replace("_", " ")} scan was analyzed: ${resultClass} (${(confidenceScore * 100).toFixed(1)}% confidence).`,
           created_at: new Date().toISOString(),
+          is_read: false,
           link: `/dashboard/reports/${newScanId}`,
+          linkText: "View Report",
         };
-        localStorage.setItem(notifKey, JSON.stringify([newNotif, ...currentNotifs]));
+        localStorage.setItem(patNotifKey, JSON.stringify([patNewNotif, ...patNotifs]));
+
+        const docNotifKey = "vitascan_notifications_doctor";
+        const docNotifs = JSON.parse(localStorage.getItem(docNotifKey) || "[]");
+        const patientName = localStorage.getItem("user_name") || "Patient";
+        const docNewNotif = {
+          id: `notif-doc-scan-${Date.now()}`,
+          type: "scan",
+          title: "New Patient Scan Awaiting Review",
+          message: `${patientName} uploaded a ${diseaseType.replace("_", " ")} scan: ${resultClass}.`,
+          created_at: new Date().toISOString(),
+          is_read: false,
+          link: "/doctor/reports",
+          linkText: "Review Scan",
+        };
+        localStorage.setItem(docNotifKey, JSON.stringify([docNewNotif, ...docNotifs]));
       }
     } catch {}
 
@@ -1123,6 +1348,7 @@ export async function handleMockRequest(config: any): Promise<MockResponse | nul
         prediction: resultClass,
         confidence: confidenceScore,
         image_path: cleanImagePath,
+        image_data: imageDataUrl,
         created_at: newReport.created_at,
         prediction_result: {
           id: newScanId,
@@ -1196,13 +1422,15 @@ export async function handleMockRequest(config: any): Promise<MockResponse | nul
     const appts = getStoredAppointments();
     const upcomingCount = appts.filter((a: any) => a.status === "upcoming").length;
     const allReports = getStoredReports();
+    const allPatients = getMockDoctorPatients();
+    const allNotes = getStoredDoctorNotes();
     return {
       status: 200,
       data: {
         today_appointments: upcomingCount,
-        total_patients: Math.max(new Set(appts.map((a: any) => a.patient_name)).size, 1),
+        total_patients: allPatients.length,
         pending_reports: allReports.filter((r: any) => !r.approved).length,
-        total_consultations: appts.length + 12,
+        total_consultations: allNotes.length,
       },
     };
   }
@@ -1217,71 +1445,9 @@ export async function handleMockRequest(config: any): Promise<MockResponse | nul
 
   // 14. DOCTOR WORKSPACE: Patients List
   if (path === "/doctor/patients" && method === "get") {
-    const appts = getStoredAppointments();
-    const registeredUsers = getMockUsers().filter((u: any) => u.role === "PATIENT");
-
-    const patientMap = new Map();
-
-    const basePatients = [
-      {
-        patient_id: "pat-1",
-        full_name: "RAJATH B G",
-        email: "rajathbg123@gmail.com",
-        gender: "Male",
-        blood_group: "O+",
-        medical_history: "Mild cognitive concerns, family history of hypertension.",
-      },
-      {
-        patient_id: "pat-2",
-        full_name: "Anita Sharma",
-        email: "anita.sharma@example.com",
-        gender: "Female",
-        blood_group: "B+",
-        medical_history: "Breast lump evaluation, normal routine vitals.",
-      },
-      {
-        patient_id: "pat-3",
-        full_name: "Karthik Verma",
-        email: "karthik.v@example.com",
-        gender: "Male",
-        blood_group: "A+",
-        medical_history: "Acute febrile illness, suspected tropical infection.",
-      },
-    ];
-
-    basePatients.forEach((p) => patientMap.set(p.email.toLowerCase(), p));
-
-    registeredUsers.forEach((u: any) => {
-      const email = (u.email || "").toLowerCase();
-      if (!patientMap.has(email)) {
-        patientMap.set(email, {
-          patient_id: u.id || `pat-${Date.now()}`,
-          full_name: u.full_name || "Registered Patient",
-          email: u.email,
-          gender: "Not Specified",
-          blood_group: "B+",
-          medical_history: "Registered patient awaiting initial clinical screening.",
-        });
-      }
-    });
-
-    appts.forEach((a: any) => {
-      const email = (a.patient_email || "").toLowerCase();
-      if (email && !patientMap.has(email)) {
-        patientMap.set(email, {
-          patient_id: `pat-${Date.now()}`,
-          full_name: a.patient_name || "Patient",
-          email: a.patient_email,
-          gender: "Not Specified",
-          blood_group: "O+",
-          medical_history: `Appointment scheduled for ${a.disease || "Consultation"}.`,
-        });
-      }
-    });
-
     return {
       status: 200,
-      data: Array.from(patientMap.values()),
+      data: getMockDoctorPatients(),
     };
   }
 
@@ -1289,73 +1455,127 @@ export async function handleMockRequest(config: any): Promise<MockResponse | nul
   if (path.includes("/doctor/patients/") && path.endsWith("/reports") && method === "get") {
     return {
       status: 200,
-      data: getStoredReports(),
+      data: getStoredReports().map(formatReportForDoctor),
     };
   }
 
-  // 16. DOCTOR WORKSPACE: Approve Report
+  // 16. DOCTOR WORKSPACE: Approve Report / Save Clinical Notes
   if (path.includes("/doctor/reports/") && path.endsWith("/approve") && method === "post") {
-    return {
-      status: 200,
-      data: { message: "Report approved by licensed physician successfully." },
-    };
-  }
+    const reportId = path.replace("/doctor/reports/", "").replace("/approve", "");
+    const body = parseJsonBody(config.data);
+    const reports = getStoredReports();
+    let updatedReport: any = null;
 
-  // 17. DOCTOR WORKSPACE: Notes
-  if (path === "/doctor/notes") {
-    if (method === "get") {
+    const updatedList = reports.map((r: any) => {
+      if (r.id === reportId) {
+        updatedReport = {
+          ...r,
+          approved: body.approved !== undefined ? Boolean(body.approved) : true,
+          clinical_notes:
+            body.clinical_notes !== undefined && body.clinical_notes !== null
+              ? body.clinical_notes
+              : r.clinical_notes || "",
+        };
+        return updatedReport;
+      }
+      return r;
+    });
+
+    if (updatedReport) {
+      try {
+        localStorage.setItem("vitascan_reports_mock", JSON.stringify(updatedList));
+        localStorage.setItem("vitascan_reports", JSON.stringify(updatedList));
+      } catch {}
       return {
         status: 200,
-        data: [
-          {
-            id: "note-1",
-            patient_id: "pat-1",
-            patient_name: "RAJATH B G",
-            note: "Patient demonstrates early mild memory fatigue. Suggested cognitive exercise protocol.",
-            created_at: new Date(Date.now() - 86400000).toISOString(),
-          },
-        ],
+        data: formatReportForDoctor(updatedReport),
       };
     }
-    return { status: 201, data: { message: "Doctor note saved successfully." } };
+
+    return {
+      status: 404,
+      data: { detail: "Report not found." },
+    };
+  }
+
+  // 17. DOCTOR WORKSPACE: Consultation Notes (/doctor/consultations & /doctor/notes)
+  if ((path === "/doctor/notes" || path === "/doctor/consultations") && method === "get") {
+    return {
+      status: 200,
+      data: getStoredDoctorNotes(),
+    };
+  }
+  if (path === "/doctor/notes" && method === "post") {
+    const body = parseJsonBody(config.data);
+    const patients = getMockDoctorPatients();
+    const patient = patients.find((p: any) => p.patient_id === body.patient_id);
+    const newNote = {
+      id: `note-${Date.now()}`,
+      patient_id: body.patient_id || "pat-1",
+      patient_name: patient?.full_name || "Patient",
+      note_text: (body.note_text || body.note || "").trim(),
+      created_at: new Date().toISOString(),
+    };
+    const notes = [newNote, ...getStoredDoctorNotes()];
+    try {
+      localStorage.setItem("vitascan_doctor_notes", JSON.stringify(notes));
+    } catch {}
+    return { status: 201, data: newNote };
   }
 
   // 18. DOCTOR WORKSPACE: Prescriptions
-  if (path === "/doctor/prescriptions") {
-    if (method === "get") {
-      return {
-        status: 200,
-        data: [
-          {
-            id: "rx-1",
-            patient_id: "pat-1",
-            patient_name: "RAJATH B G",
-            medication: "Donepezil 5mg once daily at bedtime",
-            dosage: "5mg",
-            frequency: "Daily",
-            instructions: "Take with food at night. Review in 4 weeks.",
-            created_at: new Date(Date.now() - 86400000).toISOString(),
-          },
-        ],
-      };
-    }
-    return { status: 201, data: { message: "Prescription created successfully." } };
+  if (path === "/doctor/prescriptions" && method === "get") {
+    return {
+      status: 200,
+      data: getStoredPrescriptions(),
+    };
+  }
+  if (path === "/doctor/prescriptions" && method === "post") {
+    const body = parseJsonBody(config.data);
+    const patients = getMockDoctorPatients();
+    const patient = patients.find((p: any) => p.patient_id === body.patient_id);
+    const docProfile = getStoredDoctorProfile();
+    const newRx = {
+      id: `rx-${Date.now()}`,
+      doctor_id: docProfile.id || "doc-profile-1",
+      patient_id: body.patient_id || "pat-1",
+      patient_name: patient?.full_name || "Patient",
+      medication: (body.medication || "").trim(),
+      dosage: (body.dosage || "").trim(),
+      instructions: body.instructions || null,
+      created_at: new Date().toISOString(),
+    };
+    const rxList = [newRx, ...getStoredPrescriptions()];
+    try {
+      localStorage.setItem("vitascan_prescriptions", JSON.stringify(rxList));
+    } catch {}
+    return { status: 201, data: newRx };
   }
 
-  // 19. DOCTOR WORKSPACE: Profile
+  // 19. DOCTOR WORKSPACE: Profile (GET & PUT)
   if (path === "/doctor/profile") {
-    const profile = {
-      id: "doc-profile-1",
-      user_id: "doc-user-1",
-      full_name: localStorage.getItem("user_name") || "Dr. Ramesh Iyer",
-      email: localStorage.getItem("user_email") || "ramesh123@gmail.com",
-      specialization: "Neurology & Cognitive Disorders",
-      license_number: "KMC-BLR-48291",
-      experience_years: 18,
-      bio: "Senior Neurologist specializing in early neuro-imaging detection and cognitive health.",
-      created_at: new Date(Date.now() - 86400000 * 300).toISOString(),
-    };
-    return { status: 200, data: profile };
+    const currentProfile = getStoredDoctorProfile();
+    if (method === "put") {
+      const body = parseJsonBody(config.data);
+      const updatedProfile = {
+        ...currentProfile,
+        full_name: body.full_name || currentProfile.full_name,
+        specialization: body.specialization || currentProfile.specialization,
+        license_number: body.license_number || currentProfile.license_number,
+        experience_years:
+          body.experience_years !== undefined
+            ? Number(body.experience_years) || 0
+            : currentProfile.experience_years,
+        bio: body.bio !== undefined ? body.bio : currentProfile.bio,
+      };
+      try {
+        const key = `vitascan_doctor_profile_${currentProfile.email.toLowerCase()}`;
+        localStorage.setItem(key, JSON.stringify(updatedProfile));
+        localStorage.setItem("user_name", updatedProfile.full_name);
+      } catch {}
+      return { status: 200, data: updatedProfile };
+    }
+    return { status: 200, data: currentProfile };
   }
 
   // 20. GLOBAL SEARCH

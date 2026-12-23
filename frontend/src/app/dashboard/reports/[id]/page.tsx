@@ -24,6 +24,7 @@ interface Report {
   prediction: string;
   confidence: number;
   image_path: string;
+  image_data?: string;
   created_at: string;
 }
 
@@ -84,8 +85,22 @@ export default function ReportDetailsPage() {
   }, [id, router]);
 
   const isCsv = (report?.image_path || "").toLowerCase().endsWith(".csv") || (report?.disease || "").toLowerCase() === "anemia";
+  const getSampleFallbackUrl = (pathStr: string, diseaseStr: string) => {
+    const n = (pathStr || "").toLowerCase();
+    if (n.includes("dementia_sample") || n.includes("brain_mri_axial_t1")) return "/samples/dementia_sample.jpeg";
+    if (n.includes("breast_cancer_sample") || n.includes("breast_ultrasound_sonogram")) return "/samples/breast_cancer_sample.png";
+    if (n.includes("malaria_sample") || n.includes("malaria_blood_smear_giemsa")) return "/samples/malaria_sample.png";
+    if ((diseaseStr || "").toLowerCase() === "dementia" && n.includes("mri")) return "/samples/dementia_sample.jpeg";
+    return "";
+  };
   const cleanPath = report?.image_path ? report.image_path.replace(/\\/g, "/").replace(/^\/+/, "") : "";
-  const imageUrl = cleanPath ? (cleanPath.startsWith("http") ? cleanPath : `${API_BASE}/${cleanPath}`) : "";
+  const imageUrl = report?.image_data
+    ? report.image_data
+    : getSampleFallbackUrl(cleanPath, report?.disease || "")
+    ? getSampleFallbackUrl(cleanPath, report?.disease || "")
+    : cleanPath
+    ? (cleanPath.startsWith("http") || cleanPath.startsWith("data:") || cleanPath.startsWith("/") ? cleanPath : `${API_BASE}/${cleanPath}`)
+    : "";
 
   const diseaseRecommendations: Record<string, { risk: string; riskColor: string; bgRiskColor: string, doctor: string; tests: string[]; advice: string[]; }> = {
     Malaria: {
@@ -135,6 +150,7 @@ export default function ReportDetailsPage() {
   };
 
   const getBase64ImageFromUrl = async (url: string): Promise<string> => {
+    if (url.startsWith("data:image")) return url;
     try {
       const res = await fetch(url);
       const blob = await res.blob();
@@ -259,7 +275,8 @@ export default function ReportDetailsPage() {
           yPos += 8;
           
           try {
-             pdf.addImage(base64Img, "JPEG", margin, yPos, 80, 80);
+             const imgFmt = base64Img.startsWith("data:image/png") ? "PNG" : "JPEG";
+             pdf.addImage(base64Img, imgFmt, margin, yPos, 80, 80);
              pdf.setDrawColor(226, 232, 240);
              pdf.rect(margin, yPos, 80, 80, "S");
              imageAdded = true;
@@ -497,7 +514,7 @@ export default function ReportDetailsPage() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                <div className="bg-gray-50 border border-gray-100 p-5 rounded-2xl">
-                 <p className="text-xs font-bold text-gray-500 uppercase mb-1">Assigned Risk Risk</p>
+                 <p className="text-xs font-bold text-gray-500 uppercase mb-1">Assigned Risk Level</p>
                  <p className={`text-lg font-extrabold ${recommendation.riskColor}`}>{recommendation.risk}</p>
                </div>
                <div className="bg-gray-50 border border-gray-100 p-5 rounded-2xl">

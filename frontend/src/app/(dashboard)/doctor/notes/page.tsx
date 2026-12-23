@@ -204,7 +204,7 @@ export default function DoctorNotesPage() {
                       </div>
                       <div>
                         <p className="font-bold text-gray-900">{note.patient_name}</p>
-                        <p className="text-xs text-gray-400">Patient ID: {note.patient_id.slice(0, 8)}...</p>
+                        <p className="text-xs text-gray-400">Patient ID: {(note.patient_id || "unknown").slice(0, 8)}...</p>
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 text-xs font-medium text-gray-500 bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-100">

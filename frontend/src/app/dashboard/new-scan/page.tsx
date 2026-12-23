@@ -132,19 +132,25 @@ export default function NewScan() {
       // Persist newly generated scan to localStorage reports so reports page updates immediately
       if (typeof window !== "undefined") {
         try {
-          const newReportItem = {
-            id: generatedId || `scan-${Date.now()}`,
-            disease: category,
-            prediction: res.data?.prediction || res.data?.prediction_result?.result_class || "Analysis Completed",
-            confidence: res.data?.confidence ?? res.data?.prediction_result?.confidence_score ?? 0.96,
-            image_path: file.name || `${category}_diagnostic_scan.png`,
-            created_at: new Date().toISOString(),
-            clinical_notes: res.data?.prediction_result?.clinical_notes || "Deep learning multi-layer neural network completed analysis.",
-            approved: true,
-          };
           const stored = localStorage.getItem("vitascan_reports_mock");
           const currentList = stored ? JSON.parse(stored) : [];
-          const updated = [newReportItem, ...(Array.isArray(currentList) ? currentList.filter((r: any) => r.id !== newReportItem.id) : [])];
+          const targetId = generatedId || `scan-${Date.now()}`;
+          const existing = Array.isArray(currentList) ? currentList.find((r: any) => r.id === targetId) : null;
+          const newReportItem = {
+            ...(existing || {}),
+            id: targetId,
+            disease: category,
+            prediction: res.data?.prediction || res.data?.prediction_result?.result_class || "Analysis Completed",
+            result_class: res.data?.prediction || res.data?.prediction_result?.result_class || "Analysis Completed",
+            confidence: res.data?.confidence ?? res.data?.prediction_result?.confidence_score ?? 0.96,
+            confidence_score: res.data?.confidence ?? res.data?.prediction_result?.confidence_score ?? 0.96,
+            image_path: file.name || `${category}_diagnostic_scan.png`,
+            image_data: res.data?.image_data || existing?.image_data || "",
+            created_at: existing?.created_at || new Date().toISOString(),
+            clinical_notes: res.data?.prediction_result?.clinical_notes || "Deep learning multi-layer neural network completed analysis.",
+            approved: existing?.approved ?? false,
+          };
+          const updated = [newReportItem, ...(Array.isArray(currentList) ? currentList.filter((r: any) => r.id !== targetId) : [])];
           localStorage.setItem("vitascan_reports_mock", JSON.stringify(updated));
           // Also dispatch storage event for any active tabs/listeners
           window.dispatchEvent(new Event("storage"));
@@ -196,7 +202,7 @@ export default function NewScan() {
     if (cat === "dementia") return "Dementia (MRI Image)";
     if (cat === "breast_cancer") return "Breast Cancer (Histopathology)";
     if (cat === "malaria") return "Malaria (Blood Smear)";
-    if (cat === "anemia") return "Anemia (Clinical Data/Image)";
+    if (cat === "anemia") return "Anemia (CBC Clinical CSV Data)";
     return "Select Screening Type";
   };
 
@@ -640,7 +646,7 @@ export default function NewScan() {
                       <option value="dementia">Dementia (Brain MRI Scan)</option>
                       <option value="breast_cancer">Breast Cancer (Histopathology Image)</option>
                       <option value="malaria">Malaria (Blood Smear Microscopy)</option>
-                      <option value="anemia">Anemia (Clinical Laboratory Data / Image)</option>
+                      <option value="anemia">Anemia (CBC Clinical CSV Dataset)</option>
                     </select>
                     <div className="absolute inset-y-0 right-0 pr-4 flex items-center pointer-events-none text-gray-400">
                       <ChevronRight size={20} className="transform rotate-90" />
