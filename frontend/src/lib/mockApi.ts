@@ -205,7 +205,11 @@ async function analyzeUploadedScan(
   }
 
   // --- 2b. Cross-Disease Filename Mismatch Check ---
-  const dementiaKeywords = ["dementia", "alzheimer", "brain_mri", "brain-mri", "brainmri", "hippocamp"];
+  const dementiaKeywords = [
+    "dementia", "alzheimer", "brain_mri", "brain-mri", "brainmri", "hippocamp",
+    "verymild", "non_demented", "nondemented", "mild_demented", "moderate_demented",
+    "mri", "brain", "cranial", "neuro", "axial", "coronal", "sagittal"
+  ];
   const breastKeywords = [
     "breast", "cancer", "ultrasound", "sonogram", "mammogram", "mammo",
     "busi", "histopath", "biopsy", "carcinoma", "ductal", "fibroadenoma",
@@ -397,17 +401,31 @@ async function analyzeUploadedScan(
   }
   const cornerMean = cornerSum / cornerCount;
 
-  // Outer border darkness (8px ring around the image — Brain MRIs have black background surrounding the skull)
+  // Outer border darkness (8px ring separated into top/bottom vs left/right edges)
   let borderDarkCount = 0;
   let borderTotal = 0;
+  let topBotDarkCount = 0;
+  let topBotTotal = 0;
+  let leftRightDarkCount = 0;
+  let leftRightTotal = 0;
   let centerSum = 0;
   let centerTotal = 0;
   for (let y = 0; y < 128; y++) {
     for (let x = 0; x < 128; x++) {
       const gVal = grays[y * 128 + x];
-      if (x < 8 || x >= 120 || y < 8 || y >= 120) {
+      const isTB = y < 8 || y >= 120;
+      const isLR = x < 8 || x >= 120;
+      if (isTB || isLR) {
         borderTotal++;
         if (gVal < 35) borderDarkCount++;
+      }
+      if (isTB) {
+        topBotTotal++;
+        if (gVal < 35) topBotDarkCount++;
+      }
+      if (isLR) {
+        leftRightTotal++;
+        if (gVal < 35) leftRightDarkCount++;
       }
       if (x >= 32 && x < 96 && y >= 32 && y < 96) {
         centerSum += gVal;
@@ -416,6 +434,8 @@ async function analyzeUploadedScan(
     }
   }
   const borderDarkRatio = borderDarkCount / Math.max(borderTotal, 1);
+  const topBotDarkRatio = topBotDarkCount / Math.max(topBotTotal, 1);
+  const leftRightDarkRatio = leftRightDarkCount / Math.max(leftRightTotal, 1);
   const centerMean = centerSum / Math.max(centerTotal, 1);
 
   // Bilateral symmetry check (mean absolute difference + Pearson correlation between left and flipped right halves)
@@ -478,7 +498,12 @@ async function analyzeUploadedScan(
     // Reject grayscale Breast Ultrasounds, X-rays, and non-MRI textures:
     // Authentic brain MRIs have black outer borders around the skull, dark corners, bright central head tissue,
     // high global contrast (stdDev >= 28), and bilateral structural symmetry.
-    const lacksDarkMriBorder = borderDarkRatio < 0.35 || cornerMean > 45 || darkRatio < 0.10;
+    const lacksDarkMriBorder =
+      borderDarkRatio < 0.35 ||
+      topBotDarkRatio < 0.30 ||
+      leftRightDarkRatio < 0.30 ||
+      cornerMean > 45 ||
+      darkRatio < 0.10;
     const lacksCenteredHead = centerMean < cornerMean + 25;
     const lacksMriContrast = stdDev < 28;
     const lacksSymmetry = avgSymDiff > 55 || symCorr < 0.15;
@@ -571,16 +596,21 @@ async function analyzeUploadedScan(
 
   // Category B: Breast Cancer (Ultrasound Sonogram OR Stained Histopathology)
   if (diseaseType === "breast_cancer") {
-    // Reject unmistakable Brain MRI scans placed in the Breast Cancer module
+    // Reject Brain MRI scans placed in the Breast Cancer module
+    // Uses the exact 4-sided dark-border + centered head + bilateral symmetry MRI invariant
     const looksLikeBrainMri =
-      avgSat < 0.05 &&
-      pinkPurpleRatio < 0.02 &&
-      borderDarkRatio > 0.55 &&
-      cornerMean < 25 &&
-      darkRatio > 0.20 &&
-      centerMean > cornerMean + 50 &&
-      symCorr > 0.40 &&
-      stdDev > 45;
+      avgSat <= 0.12 &&
+      colorfulRatio <= 0.12 &&
+      pinkPurpleRatio <= 0.04 &&
+      borderDarkRatio >= 0.35 &&
+      topBotDarkRatio >= 0.30 &&
+      leftRightDarkRatio >= 0.30 &&
+      cornerMean <= 45 &&
+      darkRatio >= 0.10 &&
+      centerMean >= cornerMean + 25 &&
+      stdDev >= 28 &&
+      avgSymDiff <= 55 &&
+      symCorr >= 0.15;
 
     if (looksLikeBrainMri) {
       return {

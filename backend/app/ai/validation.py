@@ -289,8 +289,12 @@ def validate_domain_heuristics(file_path: str, disease_type: str) -> dict:
                         "Wrong image category! The uploaded image contains pink/purple tissue staining typical of a breast cancer histopathology or malaria blood smear scan rather than a brain MRI."
                     )
 
+                tb_dark_ratio = float(np.mean(np.concatenate([gray[:8, :].flatten(), gray[-8:, :].flatten()]) < 35))
+                lr_dark_ratio = float(np.mean(np.concatenate([gray[:, :8].flatten(), gray[:, -8:].flatten()]) < 35))
                 if (
                     border_dark_ratio < 0.35
+                    or tb_dark_ratio < 0.30
+                    or lr_dark_ratio < 0.30
                     or corners_mean > 45.0
                     or dark_ratio < 0.10
                     or center_mean < corners_mean + 25.0
@@ -324,15 +328,19 @@ def validate_domain_heuristics(file_path: str, disease_type: str) -> dict:
                 bc_dark = float(np.mean(gray < 35))
                 lh_b, rh_b = gray[:, :64], np.fliplr(gray[:, 64:])
                 bc_corr = float(np.corrcoef(lh_b.flatten(), rh_b.flatten())[0, 1]) if (np.std(lh_b) > 0 and np.std(rh_b) > 0) else 0.0
+                bc_tb_dark = float(np.mean(np.concatenate([gray[:8, :].flatten(), gray[-8:, :].flatten()]) < 35))
+                bc_lr_dark = float(np.mean(np.concatenate([gray[:, :8].flatten(), gray[:, -8:].flatten()]) < 35))
                 if (
-                    avg_saturation < 0.05
-                    and pink_purple_ratio < 0.02
-                    and bc_border_dark > 0.55
-                    and float(np.mean(bc_corners)) < 25.0
-                    and bc_dark > 0.20
-                    and bc_center > float(np.mean(bc_corners)) + 50.0
-                    and bc_corr > 0.40
-                    and std_dev > 45.0
+                    avg_saturation <= 0.12
+                    and pink_purple_ratio <= 0.04
+                    and bc_border_dark >= 0.35
+                    and bc_tb_dark >= 0.30
+                    and bc_lr_dark >= 0.30
+                    and float(np.mean(bc_corners)) <= 45.0
+                    and bc_dark >= 0.10
+                    and bc_center >= float(np.mean(bc_corners)) + 25.0
+                    and std_dev >= 28.0
+                    and bc_corr >= 0.15
                 ):
                     raise DomainValidationError(
                         "Wrong image category! The uploaded image appears to be a brain MRI (Dementia) scan rather than a breast ultrasound or histopathology image."
